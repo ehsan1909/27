@@ -1,0 +1,61 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      - name: Download and prepare offline English speech model
+        shell: bash
+        run: |
+          set -e
+          mkdir -p app/src/main/assets/model-en-us
+          curl -fL --retry 3 --retry-delay 3 \
+            https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip \
+            -o /tmp/vosk-model.zip
+          unzip -q /tmp/vosk-model.zip -d /tmp/vosk-model
+          cp -a /tmp/vosk-model/vosk-model-small-en-us-0.15/. app/src/main/assets/model-en-us/
+          printf '%s\n' 'vosk-model-small-en-us-0.15' > app/src/main/assets/model-en-us/uuid
+          test -s app/src/main/assets/model-en-us/am/final.mdl
+          test -s app/src/main/assets/model-en-us/conf/model.conf
+          test -s app/src/main/assets/model-en-us/uuid
+          echo "Offline Vosk model files are present:"
+          find app/src/main/assets/model-en-us -maxdepth 2 -type f | head -20
+
+      - name: Build Android APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Verify Vosk model is packaged in APK
+        shell: bash
+        run: |
+          set -e
+          APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
+          test -n "$APK"
+          unzip -l "$APK" | grep -E 'assets/model-en-us/uuid$'
+          echo "Verified: Vosk model UUID is included in the APK."
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PlayAndLearn-English-APK
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
